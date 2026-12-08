@@ -137,6 +137,13 @@ h2.res { margin-bottom: 14px; font-family: var(--font-display); font-weight: 400
 .card ul { list-style: none; margin: 0; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
 .card li { background: var(--field); border: 2px solid var(--edge); border-radius: 999px; padding: 5px 14px; font-weight: 700; overflow-wrap: anywhere; }
 .card.rolling li { opacity: 0.7; }
+.card li .rank { display: inline-block; margin-right: 8px; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 0.85rem; }
+.wait { border-top: 2.5px dashed var(--edge); }
+.wait h4, .waitcard .note { margin: 0; padding: 12px 16px 0; font-size: 0.85rem; color: var(--muted); }
+.card .wait li, .card.waitcard li { border-style: dashed; background: transparent; }
+.card.waitcard { grid-column: 1 / -1; }
+.card.waitcard h3 { background: var(--rest); }
+.card.waitcard ul { flex-direction: row; flex-wrap: wrap; }
 .rest { color: var(--muted); font-size: 0.95rem; background: var(--surface); border: 2.5px solid var(--edge); border-radius: 14px; padding: 10px 16px; }
 .rest summary { cursor: pointer; font-weight: 700; color: var(--fg); }
 .rest p { margin: 8px 0 0; overflow-wrap: anywhere; }
@@ -200,6 +207,7 @@ h2.res { margin-bottom: 14px; font-family: var(--font-display); font-weight: 400
 
   <section id="results" hidden aria-labelledby="h-results">
     <h2 class="res" id="h-results">あみださまのお告げ</h2>
+    <p class="hint" style="margin-bottom:14px">番号は優先順位です。来られない人が出たら、補欠の1番から順に誘ってください。</p>
     <div class="cards" id="cards" aria-live="polite"></div>
     <div class="actions" style="margin-top:18px">
       <button type="button" class="sub" id="copy">結果をコピー</button>
@@ -307,7 +315,19 @@ h2.res { margin-bottom: 14px; font-family: var(--font-display); font-weight: 400
     return a;
   }
 
-  function buildCards(results, rolling) {
+  function rankItem(rank, name, mark) {
+    var li = document.createElement("li");
+    var no = document.createElement("span"); no.className = "rank"; no.textContent = rank;
+    li.appendChild(no); li.appendChild(document.createTextNode(name));
+    if (mark) {
+      var mk = document.createElement("span"); mk.className = "dupmark"; mk.textContent = mark;
+      li.appendChild(mk);
+    }
+    return li;
+  }
+
+  /* shared: one waiting list for all groups (overlap off). Otherwise each result carries its own r.wait. */
+  function buildCards(results, rolling, shared) {
     var cards = $("cards");
     cards.textContent = "";
     var cnt = {};
@@ -321,17 +341,31 @@ h2.res { margin-bottom: 14px; font-family: var(--font-display); font-weight: 400
       var n = document.createElement("span"); n.className = "n"; n.textContent = r.count + "人";
       h.appendChild(name); h.appendChild(n);
       var ul = document.createElement("ul");
-      r.names.forEach(function (nm) {
-        var li = document.createElement("li"); li.textContent = nm;
-        if (!rolling && cnt[nm] > 1) {
-          var mk = document.createElement("span"); mk.className = "dupmark"; mk.textContent = "重複 " + cnt[nm] + "枠";
-          li.appendChild(mk);
-        }
-        ul.appendChild(li);
+      r.names.forEach(function (nm, k) {
+        ul.appendChild(rankItem((k + 1) + "位", nm, !rolling && cnt[nm] > 1 ? "重複 " + cnt[nm] + "枠" : ""));
       });
       card.appendChild(h); card.appendChild(ul);
+      if (!rolling && r.wait && r.wait.length) {
+        var box = document.createElement("div"); box.className = "wait";
+        var h4 = document.createElement("h4"); h4.textContent = "補欠(繰り上げ順)";
+        var wl = document.createElement("ul");
+        r.wait.forEach(function (nm, k) {
+          wl.appendChild(rankItem("補欠" + (k + 1), nm, cnt[nm] ? "他の枠で当選" : ""));
+        });
+        box.appendChild(h4); box.appendChild(wl); card.appendChild(box);
+      }
       cards.appendChild(card);
     });
+    if (!rolling && shared && shared.length) {
+      var wc = document.createElement("div"); wc.className = "card waitcard";
+      var wh = document.createElement("h3"); wh.textContent = "補欠(繰り上げ順)";
+      var note = document.createElement("p"); note.className = "note";
+      note.textContent = "どの枠で欠員が出ても、この順に誘います。";
+      var list = document.createElement("ul");
+      shared.forEach(function (nm, k) { list.appendChild(rankItem("補欠" + (k + 1), nm, "")); });
+      wc.appendChild(wh); wc.appendChild(note); wc.appendChild(list);
+      cards.appendChild(wc);
+    }
   }
 
   function svgEl(name, attrs, parent) {
@@ -439,10 +473,11 @@ h2.res { margin-bottom: 14px; font-family: var(--font-display); font-weight: 400
     }
 
     function reveal() {
+      var winners = groups.reduce(function (a, g) { return a + g.count; }, 0);
       for (var k = 0; k < n; k++) {
         var gi = slotGroup[k], who = pool[k];
         chips[k].rect.style.fill = gi >= 0 ? gcol(gi + off) : "var(--rest)";
-        chips[k].t.textContent = gi >= 0 ? trunc(groups[gi].title, 4) : "—";
+        chips[k].t.textContent = gi >= 0 ? trunc(groups[gi].title, 4) : "補" + (k - winners + 1);
         chips[k].name.textContent = trunc(people[who], 4);
         if (gi >= 0) { tokens[who].style.fill = gcol(gi + off); }
         else { tokens[who].setAttribute("class", "token faded"); traces[who].setAttribute("class", "trace faded"); }
@@ -476,7 +511,8 @@ h2.res { margin-bottom: 14px; font-family: var(--font-display); font-weight: 400
     if (overlap) {
       pools = groups.map(function () { return shuffle(idx.slice()); });
       results = groups.map(function (g, gi) {
-        return { title: g.title, count: g.count, names: pools[gi].slice(0, g.count).map(function (k) { return people[k]; }) };
+        var ordered = pools[gi].map(function (k) { return people[k]; });
+        return { title: g.title, count: g.count, names: ordered.slice(0, g.count), wait: ordered.slice(g.count) };
       });
       var any = {};
       pools.forEach(function (p, gi) { p.slice(0, groups[gi].count).forEach(function (k) { any[k] = true; }); });
@@ -491,7 +527,7 @@ h2.res { margin-bottom: 14px; font-family: var(--font-display); font-weight: 400
       });
       rest = pool.slice(i).map(function (k) { return people[k]; });
     }
-    last = { results: results, rest: rest };
+    last = { results: results, shared: overlap ? [] : rest };
 
     busy = true; skipNow = false;
     drawBtn.disabled = true;
@@ -500,7 +536,8 @@ h2.res { margin-bottom: 14px; font-family: var(--font-display); font-weight: 400
       busy = false;
       skipBtn.hidden = true;
       $("status").textContent = "";
-      buildCards(results, false);
+      buildCards(results, false, overlap ? [] : rest);
+      $("restBox").hidden = !overlap && rest.length > 0;
       $("restTitle").textContent = (overlap ? "どの枠にも選ばれなかった人(" : "選ばれなかった人(") + rest.length + "人)";
       $("restList").textContent = rest.length ? rest.join("、") : "なし";
       $("results").hidden = false;
@@ -552,9 +589,17 @@ h2.res { margin-bottom: 14px; font-family: var(--font-display); font-weight: 400
 
   function copyResult() {
     if (!last) return;
-    var text = last.results.map(function (r) {
-      return r.title + "(" + r.count + "人): " + r.names.join("、");
-    }).join("\n");
+    var ranked = function (names, label) {
+      return names.map(function (nm, k) { return label(k + 1) + " " + nm; }).join("、");
+    };
+    var place = function (k) { return k + "位"; }, sub = function (k) { return "補欠" + k; };
+    var lines = last.results.map(function (r) {
+      var line = r.title + "(" + r.count + "人): " + ranked(r.names, place);
+      if (r.wait && r.wait.length) line += "\n  補欠: " + ranked(r.wait, sub);
+      return line;
+    });
+    if (last.shared.length) lines.push("補欠(繰り上げ順): " + ranked(last.shared, sub));
+    var text = lines.join("\n");
     var done = function (ok) { $("status").textContent = ok ? "結果をコピーしました。" : "コピーできませんでした。結果の文字を選んでコピーしてください。"; };
     try {
       navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
